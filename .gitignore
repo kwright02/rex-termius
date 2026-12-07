@@ -1,0 +1,11 @@
+# Local-only state: venv, bytecode, decrypted vault cache, test scratch
+.venv/
+__pycache__/
+*.py[cod]
+.cache/
+corpus/
+_drive_size.txt
+_drive_*.txt
+_render_test.py
+_drive_test.py
+_drive_child.py
