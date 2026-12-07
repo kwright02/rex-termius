@@ -761,6 +761,12 @@ def main() -> int:
     finally:
         sys.stdout.write("\x1b[?25h\x1b[?7h\x1b[?1049l")
         sys.stdout.flush()
+        # Opsec: the pane is closing, so no decrypted vault data stays on disk.
+        try:
+            from termius_vault import purge_cache
+            purge_cache()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

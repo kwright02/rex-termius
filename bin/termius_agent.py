@@ -229,6 +229,12 @@ def main() -> int:
         msvcrt.getwch()
     except Exception:
         pass
+    # Opsec: the ssh pane is closing, so drop any decrypted vault cache.
+    try:
+        from termius_vault import purge_cache
+        purge_cache()
+    except Exception:
+        pass
     return 0
 
 

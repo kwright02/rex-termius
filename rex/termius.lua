@@ -9,8 +9,11 @@
 --
 -- The vault is decrypted locally by bin/termius_vault.py (localKey comes from
 -- Windows Credential Manager; nothing leaves this machine). Vault reads from
--- the server use pythonw.exe so no console window appears, and results are
--- cached for a couple of minutes in <home>/.cache.
+-- the server use pythonw.exe so no console window appears. Decrypted results
+-- land in <home>/.cache only while a picker is using them: every picker
+-- purges the cache once its read is in memory, and the browser/agent panes
+-- purge on exit, so no decrypted vault data sits on disk while no Termius
+-- pane is open (TTL: CACHE_SECONDS still dedupes back-to-back reads).
 --
 -- Config overrides (set in init.lua before require("termius"), or via env):
 --   REX_TERMIUS_HOME    project dir containing bin/ and .venv/
@@ -112,6 +115,17 @@ local function vault(command, refresh)
   return data
 end
 
+-- Delete the decrypted vault cache (<home>/.cache/*.json). Called whenever a
+-- transient picker has finished consuming a vault read, and by the TUI/agent
+-- panes on exit, so decrypted vault data never outlives the pane that asked
+-- for it. The vault script only unlinks plain *.json files in that dir.
+local function purge_cache()
+  local _, _, exec_python, script = locate()
+  if not exec_python then return end
+  rex.exec({ exec_python, script, "purge-cache" },
+           { timeout = 15, stdout = false, stderr = false })
+end
+
 local function display_name(h)
   if h.label and h.label ~= "" then return h.label end
   return h.address
@@ -128,6 +142,7 @@ end
 
 local function pick_host(title)
   local hosts, err = vault("hosts")
+  purge_cache()
   if not hosts then
     vault_error("could not read vault", err)
     return nil
@@ -311,6 +326,7 @@ rex.action{
   args = { selected = "string?" },
   run = function(ctx, args)
     local hosts, err = vault("hosts")
+    purge_cache()
     if not hosts then return { error = err or "vault read failed" } end
     local seen, tags = {}, {}
     for _, h in ipairs(hosts) do
@@ -428,6 +444,7 @@ rex.action{
   category = "Termius",
   run = function(ctx, args)
     local keys, err = vault("keys")
+    purge_cache()
     if not keys then
       vault_error("could not read vault", err)
       return

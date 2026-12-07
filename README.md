@@ -4,8 +4,9 @@ Launch Termius vault SSH/SFTP sessions inside Rex multiplexer panes.
 
 Reads the Termius desktop vault straight off disk (Chromium IndexedDB
 LevelDB), decrypts it locally with the `localKey` from Windows Credential
-Manager, and hands the hosts to Rex as pickers. Nothing is uploaded, cached
-remotely, or written to disk except exported private keys you ask for.
+Manager, and hands the hosts to Rex as pickers. Nothing is uploaded or cached
+remotely; decrypted vault data touches disk only in a cache that is purged
+when panes and pickers finish, beyond exported private keys you ask for.
 
 ## Install
 
@@ -50,7 +51,7 @@ beside your other panes. Keys while it is focused:
 | `#` then a tag name | type a tag filter inline: a valid tag commits and drops straight back to filter mode, backspace steps back out |
 | `T` | native multi-select tag picker (opens asynchronously, never freezes the grid) |
 | `Ctrl+T` | clear the tag filter |
-| `Ctrl+R` | re-read the vault (bypasses the 2-minute cache) |
+| `Ctrl+R` | re-read the vault (decrypts fresh every time) |
 | `Esc` `Esc` | quit - two presses 0.3–3 s apart (instant duplicate bytes of one physical press are ignored, any other key cancels, and the first press just warns) |
 | `Ctrl+C` | quit immediately |
 
@@ -72,8 +73,10 @@ answers host-key `yes/no` prompts (verify fingerprints yourself), answers
 each prompt category at most 3 times, and never puts secrets on a command
 line or in logs. When the session ends, the final output (e.g. a timeout)
 stays on screen until you press a key, then the pane closes.
-Host lists are cached for 2 minutes (`<home>\.cache`); `Ctrl+R` forces a
-refresh.
+Decrypted vault reads are cached in `<home>\.cache` only while a picker is
+using them: pickers purge the cache as soon as their read is in memory, and
+the browser and session panes purge it on exit - so no decrypted vault data
+sits on disk while no Termius pane is open.
 The `Ctrl+W` and `T` pickers are native Rex pickers: the TUI calls the
 extension's internal actions (`termius_ui_mode`, `termius_ui_tags`) through
 `rex do … --json` in a worker thread - the grid keeps responding while the
@@ -98,7 +101,7 @@ can never connect anywhere.
 ## Layout
 
 ```
-bin/termius_vault.py   vault CLI: hosts | keys | key <id|label> | keyfile | stats
+bin/termius_vault.py   vault CLI: hosts | keys | key <id|label> | keyfile | stats | purge-cache
 bin/termius_tui.py     the grid browser pane (runs inside a Rex block)
 bin/termius_agent.py   pty launcher: vault password injection + pane lifecycle
 bin/get-localkey.ps1   fallback localKey reader (Credential UI blocked etc.)
@@ -114,6 +117,7 @@ rex/termius.lua        the Rex extension (actions + keybinds)
 .venv\Scripts\python.exe bin\termius_vault.py keys
 .venv\Scripts\python.exe bin\termius_vault.py key "CM"   # PEM to stdout
 .venv\Scripts\python.exe bin\termius_vault.py keyfile "CM" "$env:USERPROFILE\.ssh\cm.pem"
+.venv\Scripts\python.exe bin\termius_vault.py purge-cache   # wipe <home>\.cache\*.json
 ```
 
 `keyfile` writes the PEM, locks the ACL read-only and prints the path. It
@@ -145,6 +149,12 @@ REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
   it writes `~\.ssh\termius_*.pem` with inherited permissions stripped and
   your user granted read-only via `icacls`.
 - `hosts`/`keys` output contains no passwords or key material.
+- Decrypted cache lifetime is bounded by panes: the Lua extension writes
+  decrypted host/key lists to `<home>\.cache\*.json`, purges them the moment
+  a picker's read is in memory, and the TUI/agent panes purge on exit (via
+  `termius_vault.py purge-cache`, which only unlinks plain `*.json` files in
+  that directory). An empty `.cache` folder while no Termius pane is open is
+  the expected state.
 
 ## Troubleshooting
 
@@ -152,8 +162,9 @@ REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
   `--local-key-file key.b64`, or log into Termius once.
 - Pickers do not appear - actions only show UI from a Rex client app; verify
   `rex keymap` lists the three binds and a client is connected (`rex client ls`).
-- Stale hosts - vault reads are cached in `<home>\.cache` for 2 minutes.
-  Press `Ctrl+R` in the browser pane, delete the cache files, or wait.
+- Stale hosts - press `Ctrl+R` in the browser pane; it always decrypts fresh.
+  Picker reads use the `<home>\.cache` files (2-minute TTL) but are purged as
+  soon as the picker has its data.
 - Console windows popping up during vault reads - the extension uses
   `.venv\Scripts\pythonw.exe` (windowless) for all server-side decrypts.
   If you overrode `REX_TERMIUS_PYTHON` with `python.exe`, popups will come

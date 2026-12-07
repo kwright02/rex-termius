@@ -12,6 +12,8 @@ Commands
   keyfile <id> <path>  write key PEM to <path>, lock ACLs read-only, print path
                     (windowless-safe: no console children; use under pythonw)
   stats             vault statistics
+  purge-cache [dir]  delete decrypted *.json cache files in <dir>
+                    (default <project>/.cache) so no vault data outlives a pane
 
 Overrides
   --data-dir DIR    Termius app data dir (default %%APPDATA%%\\Termius, or TERMIUS_DATA)
@@ -172,15 +174,42 @@ def cmd_keyfile(model, needle: str, path: str) -> int:
     return 0
 
 
+def purge_cache(cache_dir: str | None = None) -> int:
+    """Delete decrypted vault cache files. Never touches anything else.
+
+    The Lua side caches decrypted vault reads in <project>/.cache/*.json;
+    panes call this on exit so decrypted data never outlives the pane that
+    needed it. Only plain *.json files directly in that directory are
+    removed — unknown files, other extensions, and subdirectories stay.
+    """
+    root = Path(cache_dir) if cache_dir else HERE.parent / ".cache"
+    try:
+        if root.is_dir():
+            for f in root.glob("*.json"):
+                if f.is_file():
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(prog="termius_vault")
-    p.add_argument("command", choices=["hosts", "keys", "key", "keyfile", "stats"])
+    p.add_argument("command",
+                   choices=["hosts", "keys", "key", "keyfile", "stats",
+                            "purge-cache"])
     p.add_argument("needle", nargs="?", help="key id or label for 'key'/'keyfile'")
     p.add_argument("path", nargs="?", help="destination path for 'keyfile'")
     p.add_argument("--data-dir", default=os.environ.get("TERMIUS_DATA"))
     p.add_argument("--local-key-file", default=None)
     p.add_argument("--copy", action="store_true")
     args = p.parse_args()
+
+    if args.command == "purge-cache":
+        return purge_cache(args.needle)  # needle doubles as the cache dir
 
     try:
         model = load(args.data_dir, args.local_key_file, args.copy)
