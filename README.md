@@ -1,115 +1,152 @@
 # rex-termius
 
-Launch Termius vault SSH/SFTP sessions inside Rex multiplexer panes.
+> **Your Termius vault, as a first-class Rex pane.** `Ctrl+Alt+H` and a
+> Termius-style grid of your hosts opens inside the multiplexer — filter it,
+> tag it, hit `Enter`, and an ssh popover launches with your vault password
+> typed in for you. The vault is decrypted on your machine and nowhere else.
 
-Reads the Termius desktop vault straight off disk (Chromium IndexedDB
-LevelDB), decrypts it locally with the `localKey` from Windows Credential
-Manager, and hands the hosts to Rex as pickers. Nothing is uploaded or cached
-remotely; decrypted vault data touches disk only in a cache that is purged
-when panes and pickers finish, beyond exported private keys you ask for.
+![Release](https://img.shields.io/github/v/release/kwright02/rex-termius)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Platform](https://img.shields.io/badge/platform-Windows-lightgrey)
+![Rex](https://img.shields.io/badge/Rex-1.0.x-8a2be2)
+![Zero cloud](https://img.shields.io/badge/decrypts-locally-green)
 
-## Install
+**Status:** released, feedback welcome · **Author:** kwright02 ·
+**Stack:** Rex Lua API + Python (no webview, no Electron, no server)
+
+![The Termius browser pane](assets/grid.png)
+
+## Why
+
+If you keep your servers in Termius, switching to Rex usually means exporting
+hosts or retyping passwords. rex-termius skips the export: it reads the
+Termius desktop vault **straight off disk** — Chromium IndexedDB (LevelDB),
+field-level libsodium secretbox, `localKey` from Windows Credential Manager —
+and renders it as a live grid pane inside Rex. Nothing is uploaded, nothing
+is cached remotely, and the decrypted cache is wiped the moment your panes
+close.
+
+## The tour
+
+**The grid.** A sidebar of groups (accent dots + host counts) beside a grid
+of host cards — coloured header bar per group, label, `user@address:port`,
+tag chips, right-aligned auth icons (`🔑` vault key, `🔒` password). Typing
+filters everything at once; selecting a host slides open a preview drawer.
+It's a true one-pager on the alternate screen: never scrolls, re-lays itself
+out when you resize, and lives in a normal Rex block beside your other panes.
+
+**One-key connect.** `Enter` → ssh, `Ctrl+S` → sftp, into a floating popover
+(default), a split, or a new window. Hosts with a Termius key get it exported
+to `~\.ssh` (read-only ACL) and passed as `ssh -i`.
+
+**The keychain agent.** Launches run under `termius_agent.py`, a pty wrapper
+that watches ssh output and answers `password:` / `passphrase:` prompts
+straight from the vault. It never answers host-key `yes/no` prompts (verify
+fingerprints yourself), caps each prompt category at 3 answers, and never
+puts secrets on a command line or in logs. When the session ends, the final
+output stays on screen until a keypress — then the pane closes itself.
+
+**Native pickers, no jank.** The open-mode and tag pickers are native Rex
+pickers driven through `rex do … --json` on a worker thread — the grid keeps
+responding while a picker is up, and degrades gracefully if the server
+can't be reached.
+
+**Opsec by default.** Decrypted vault reads touch disk only in
+`<home>\.cache` while a pane or picker is using them; pickers purge as soon
+as the read is in memory and the browser/session panes purge on exit. An
+empty `.cache` while no Termius pane is open is the expected state.
+
+## Quickstart
 
 ```powershell
+git clone https://github.com/kwright02/rex-termius.git
+cd rex-termius
 .\install.ps1
 ```
 
-Puts `termius.lua` in `%APPDATA%\rex`, adds a guarded block to `init.lua`,
-and builds `.venv` with its dependencies (pynacl, ccl_chromium_reader,
-pywinpty). Requires: Termius desktop logged in at least once, the Rex app
-running, Python 3 on PATH.
+`install.ps1` builds `.venv` (pynacl, ccl_chromium_reader, pywinpty), puts
+`termius.lua` in `%APPDATA%\rex`, and adds a guarded block to `init.lua`.
+Requirements: Windows, Termius desktop logged in at least once, Rex running,
+Python 3 on PATH. Restart Rex, press `Ctrl+Alt+H`.
 
-## Use (inside Rex)
+## Keybinds
 
 | Keys | Action |
 | --- | --- |
-| `Ctrl+Alt+H` | Open the **Termius browser pane** (a persistent pane inside the mux) |
-| `Ctrl+Alt+F` | Quick pick: `sftp` in a new window or split (command palette) |
-| `Ctrl+Alt+K` | Export a vault key to `~\.ssh\termius_<label>.pem` (read-only ACL) |
+| `Ctrl+Alt+H` | open the Termius browser pane |
+| `Ctrl+Alt+F` | quick pick: sftp in a new window or split |
+| `Ctrl+Alt+K` | export a vault key to `~\.ssh\termius_<label>.pem` |
 
-The browser pane is a Termius-style grid: a sidebar of groups (with accent
-dots and host counts) beside a grid of host cards - coloured header bar per
-group, label, `user@address:port`, tags and right-aligned auth icons
-(`🔑` = vault key, `🔒` = password). A scrollbar tracks the grid, an inverted
-status bar pins group, selection count and page at the bottom, and selecting
-a host slides open a preview drawer (`user@addr:port`, group, tags, auth
-type). The pane is a true one-pager: it draws on the alternate screen with
-absolute positioning, never scrolls, and re-lays itself out automatically
-whenever you resize the window. It runs inside a Rex block, so it stays open
-beside your other panes. Keys while it is focused:
+`termius_ssh` / `termius_sftp` / `termius_keys` are also in the command
+palette.
 
-| Keys | In the browser pane |
+## Inside the grid
+
+| Keys | Action |
 | --- | --- |
 | type any text | filter (label, address, user, group, tags) |
 | `Up` / `Down` | move within the same grid column |
 | `Left` / `Right` | move one card |
 | `PgUp` / `PgDn` / `Home` / `End` | jump a screen / first / last |
-| `Tab` / `Shift+Tab` / `Shift+G` | cycle the sidebar group forward / back (physical Shift is polled directly, so `Shift+Tab` survives terminals that strip the modifier; `Shift+G` also goes back) |
+| `Tab` / `Shift+Tab` / `Shift+G` | cycle sidebar group forward / back |
 | `Enter` | connect `ssh` to the selected host |
 | `Ctrl+S` | connect `sftp` instead |
 | `Ctrl+W` | pick where launches open (native picker, non-blocking) |
-| `#` then a tag name | type a tag filter inline: a valid tag commits and drops straight back to filter mode, backspace steps back out |
-| `T` | native multi-select tag picker (opens asynchronously, never freezes the grid) |
+| `#` + tag name | inline tag filter; valid tags commit and drop back to text filter |
+| `T` | native multi-select tag picker (async, never freezes the grid) |
 | `Ctrl+T` | clear the tag filter |
 | `Ctrl+R` | re-read the vault (decrypts fresh every time) |
-| `Esc` `Esc` | quit - two presses 0.3–3 s apart (instant duplicate bytes of one physical press are ignored, any other key cancels, and the first press just warns) |
+| `Esc` `Esc` | quit (two presses 0.3–3 s apart; duplicate bytes ignored) |
 | `Ctrl+C` | quit immediately |
 
-Group names in the sidebar are all truncated to the same width (with
-`...`) so rows stay aligned: the budget is whatever fits the gutter next to
-the accent dot and the `(count)`. When the pane gets too narrow for any of
-that, the sidebar drops to just the coloured dot and host count, and the
-selected group's name moves to a reserved status line that only appears in
-that mode.
+Sidebar group names truncate to a shared width so rows stay aligned; when
+the pane gets too narrow the sidebar collapses to dot + count and the group
+name moves to a status line.
 
-Sessions open as a **popover** (a floating layer over the window) by
-default. Hosts whose Termius entry references an SSH key get it exported
-automatically and passed as `ssh -i`.
+![Tag and filter mode](assets/tags-filter.png)
 
-**Keychain:** launches run under `bin/termius_agent.py`, which watches the
-ssh output and answers `password:` / `passphrase:` prompts straight from
-the vault - no manual entry, no syncing keys to `~\.ssh` by hand. It never
-answers host-key `yes/no` prompts (verify fingerprints yourself), answers
-each prompt category at most 3 times, and never puts secrets on a command
-line or in logs. When the session ends, the final output (e.g. a timeout)
-stays on screen until you press a key, then the pane closes.
-Decrypted vault reads are cached in `<home>\.cache` only while a picker is
-using them: pickers purge the cache as soon as their read is in memory, and
-the browser and session panes purge it on exit - so no decrypted vault data
-sits on disk while no Termius pane is open.
-The `Ctrl+W` and `T` pickers are native Rex pickers: the TUI calls the
-extension's internal actions (`termius_ui_mode`, `termius_ui_tags`) through
-`rex do … --json` in a worker thread - the grid keeps responding while the
-picker opens, and it falls back to cycling the open mode (or an
-unavailable message) when the server can't be reached.
+## Under the hood
+
+- **Vault reader** — direct LevelDB parse of Termius' IndexedDB store,
+  secretbox envelope decode (`base64(0x04 0x01 | nonce24 | ct+MAC)`),
+  `localKey` pulled from Credential Manager (`Termius/localKey`). Vendored
+  from [`termius_export`](bin/vendor/) (MIT). Anything running as your user
+  can already read that credential — this tool adds no new exposure surface.
+- **Windowless everywhere** — the Rex server shells vault reads through
+  `pythonw.exe` with `CREATE_NO_WINDOW` children; no console ever pops.
+- **Agent pty** — pywinpty under the hood: real interactive ssh with vault
+  secrets injected on prompt, final output held until keypress, exit closes
+  the block (`exit.on_completion`).
+- **Cache hygiene** — `termius_vault.py purge-cache` unlinks only plain
+  `*.json` files in the cache dir; called by every pane/picker teardown.
 
 ## Demo mode
 
-For screenshots, streams and demos, mask everything sensitive:
+For screenshots, streams and demos:
 
 ```lua
 REX_TERMIUS_DEMO = true    -- in init.lua, before require("termius")
 ```
 
-or run `bin\termius_tui.py --demo` / set the `REX_TERMIUS_DEMO` env var.
-Demo mode shows a `DEMO` badge and replaces addresses with `x.x.x.x`,
-usernames with `xxx@`, and group names with an `X`-pattern that keeps the
-shape but not the name (`CM-Prod` → `XX-Xxxx`). Launches, the keychain
-agent and the native pickers are disabled while it is on, so a demo pane
-can never connect anywhere.
+(or `bin\termius_tui.py --demo` / env var). Labels/addresses/usernames/groups
+are masked (`CM-Prod` → `XX-Xxxx`) with a `DEMO` badge, and launches, the
+agent and native pickers are disabled — a demo pane can never connect
+anywhere.
 
-## Layout
+![Demo mode masks everything sensitive](assets/demo.png)
 
+## Config
+
+Set in `init.lua` before `require("termius")` (install.ps1 writes the first):
+
+```lua
+REX_TERMIUS_HOME   = [[D:\somewhere\rex-termius]]  -- where bin/ + .venv live
+REX_TERMIUS_PYTHON = [[C:\path\to\python.exe]]     -- override the venv
+REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
 ```
-bin/termius_vault.py   vault CLI: hosts | keys | key <id|label> | keyfile | stats | purge-cache
-bin/termius_tui.py     the grid browser pane (runs inside a Rex block)
-bin/termius_agent.py   pty launcher: vault password injection + pane lifecycle
-bin/get-localkey.ps1   fallback localKey reader (Credential UI blocked etc.)
-bin/vendor/            termius_export (MIT) - LevelDB/V8/crypto/keyring code
-rex/termius.lua        the Rex extension (actions + keybinds)
-```
 
-## Vault CLI
+<details>
+<summary><b>Vault CLI</b> — use the reader standalone</summary>
 
 ```powershell
 .venv\Scripts\python.exe bin\termius_vault.py stats
@@ -120,52 +157,56 @@ rex/termius.lua        the Rex extension (actions + keybinds)
 .venv\Scripts\python.exe bin\termius_vault.py purge-cache   # wipe <home>\.cache\*.json
 ```
 
-`keyfile` writes the PEM, locks the ACL read-only and prints the path. It
-spawns its children with `CREATE_NO_WINDOW`, so it is safe to run from the
-Rex server under `pythonw.exe` (which is what the extension does - that is
-also why no console window ever pops up).
-
 Overrides: `--data-dir` (or `TERMIUS_DATA`) for a non-default Termius
 profile; `--local-key-file` to skip Credential Manager; `--copy` to snapshot
-the LevelDB directory first if Termius is mid-compaction.
+the LevelDB directory first if Termius is mid-compaction. `keyfile` locks the
+PEM's ACL read-only for your user and is windowless-safe (runs under
+`pythonw.exe`).
+</details>
 
-## Extension config
+<details>
+<summary><b>Layout</b></summary>
 
-Set before `require("termius")` in `init.lua` (install.ps1 does the first):
-
-```lua
-REX_TERMIUS_HOME   = [[D:\somewhere\rex-termius]]  -- where bin/ + .venv live
-REX_TERMIUS_PYTHON = [[C:\path\to\python.exe]]     -- override the venv
-REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
 ```
+bin/termius_vault.py   vault CLI: hosts | keys | key | keyfile | stats | purge-cache
+bin/termius_tui.py     the grid browser pane (runs inside a Rex block)
+bin/termius_agent.py   pty launcher: vault password injection + pane lifecycle
+bin/get-localkey.ps1   fallback localKey reader (Credential UI blocked etc.)
+bin/vendor/            termius_export (MIT) - LevelDB/V8/crypto/keyring code
+rex/termius.lua        the Rex extension (actions + keybinds)
+```
+</details>
 
-## Security notes
+<details>
+<summary><b>Security notes</b></summary>
 
-- The vault's field-level crypto is libsodium secretbox
-  (`base64(0x04 0x01 | nonce24 | ct+MAC)`); the key sits in Credential
-  Manager as the generic credential `Termius/localKey`. Anything running as
-  your user can already read it; this tool adds no new exposure surface.
-- `key` prints private keys to stdout. The Lua extension never logs them;
-  it writes `~\.ssh\termius_*.pem` with inherited permissions stripped and
-  your user granted read-only via `icacls`.
-- `hosts`/`keys` output contains no passwords or key material.
-- Decrypted cache lifetime is bounded by panes: the Lua extension writes
-  decrypted host/key lists to `<home>\.cache\*.json`, purges them the moment
-  a picker's read is in memory, and the TUI/agent panes purge on exit (via
-  `termius_vault.py purge-cache`, which only unlinks plain `*.json` files in
-  that directory). An empty `.cache` folder while no Termius pane is open is
-  the expected state.
+- `hosts` / `keys` CLI output contains no passwords or key material.
+- The extension writes `~\.ssh\termius_*.pem` only when you launch a host
+  with a vault key (or export one explicitly), with inherited permissions
+  stripped and read-only ACL for your user via `icacls`.
+- Decrypted host/key lists hit disk only in `<home>\.cache\*.json` and are
+  purged by every picker and pane teardown. Empty `.cache` while no Termius
+  pane is open = expected.
+- `key <id>` prints private keys to stdout when **you** run it; the Lua
+  extension never logs secrets.
+</details>
 
-## Troubleshooting
+<details>
+<summary><b>Troubleshooting</b></summary>
 
-- `localKey not found` - run `bin\get-localkey.ps1 > key.b64` and pass
+- **`localKey not found`** — run `bin\get-localkey.ps1 > key.b64` and pass
   `--local-key-file key.b64`, or log into Termius once.
-- Pickers do not appear - actions only show UI from a Rex client app; verify
-  `rex keymap` lists the three binds and a client is connected (`rex client ls`).
-- Stale hosts - press `Ctrl+R` in the browser pane; it always decrypts fresh.
-  Picker reads use the `<home>\.cache` files (2-minute TTL) but are purged as
-  soon as the picker has its data.
-- Console windows popping up during vault reads - the extension uses
-  `.venv\Scripts\pythonw.exe` (windowless) for all server-side decrypts.
-  If you overrode `REX_TERMIUS_PYTHON` with `python.exe`, popups will come
-  back; point it at `pythonw.exe` instead.
+- **Pickers do not appear** — actions only show UI from a Rex client app;
+  verify `rex keymap` lists the binds and a client is connected
+  (`rex client ls`).
+- **Stale hosts** — `Ctrl+R` in the browser pane always decrypts fresh.
+- **Console windows popping up** — the extension expects
+  `.venv\Scripts\pythonw.exe` for server-side decrypts; if you overrode
+  `REX_TERMIUS_PYTHON` with `python.exe`, point it back at `pythonw.exe`.
+</details>
+
+---
+
+*Built on the Rex Lua APIs (`rex.layout.block`, `rex.session.new_layer`,
+`rex.ui.pick`, `rex.exec`) — same primitives the #showcase crowd uses.
+Issues and feedback welcome.*
