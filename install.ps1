@@ -1,7 +1,8 @@
 # rex-termius installer
 #
-# Installs the Rex extension into %APPDATA%\rex and prepares the Python
-# virtualenv used to decrypt the Termius vault. Re-runnable.
+# Installs the Rex extension into %APPDATA%\rex and builds the Rust
+# binaries (preferred runtime); falls back to a Python virtualenv used to
+# decrypt the Termius vault. Re-runnable.
 #
 # Steps are explicit on purpose; read them before running.
 
@@ -28,14 +29,37 @@ if (-not (& $pip show ccl_chromium_reader 2>$null)) {
     Remove-Item $zip -ErrorAction SilentlyContinue
 }
 
-# 2. Extension file, plus the dirs the runtime writes to (so it never has
+# 2. Rust binaries (preferred runtime). When cargo is present, build the
+#    release binaries and drop them in bin/. The Lua layer prefers these and
+#    falls back to the Python scripts above when they are absent.
+$haveCargo = $null -ne (Get-Command cargo -ErrorAction SilentlyContinue)
+if ($haveCargo) {
+    Push-Location (Join-Path $root 'rust')
+    try {
+        & cargo build --release
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+        $rel = Join-Path $root 'rust\target\release'
+        foreach ($b in 'termius-rs.exe', 'termius-vault.exe') {
+            Copy-Item (Join-Path $rel $b) (Join-Path $root 'bin') -Force
+        }
+        Write-Host "Built Rust binaries (termius-rs, termius-vault)."
+    } catch {
+        Write-Warning "Rust build skipped: $_  (falling back to Python)"
+    } finally {
+        Pop-Location
+    }
+} else {
+    Write-Warning "cargo not found; using Python fallback. Install Rust to use the native binaries."
+}
+
+# 3. Extension file, plus the dirs the runtime writes to (so it never has
 #    to shell out to mkdir at run time).
 New-Item -ItemType Directory -Force $rexDir | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $root '.cache') | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $env:USERPROFILE '.ssh') | Out-Null
 Copy-Item (Join-Path $root 'rex\termius.lua') (Join-Path $rexDir 'termius.lua') -Force
 
-# 3. init.lua: insert the require once, between markers, preserving anything
+# 4. init.lua: insert the require once, between markers, preserving anything
 #    the user already has in the file.
 $init = Join-Path $rexDir 'init.lua'
 $begin = '-- rex-termius:begin'
@@ -56,7 +80,7 @@ foreach ($line in $lines) {
 }
 [IO.File]::WriteAllLines($init, ($cleaned + $block), (New-Object Text.UTF8Encoding $false))
 
-# 4. Load it.
+# 5. Load it.
 & $rex config check
 if ($LASTEXITCODE -ne 0) { throw 'rex config check reported errors' }
 & $rex config reload

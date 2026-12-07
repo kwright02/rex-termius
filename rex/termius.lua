@@ -7,9 +7,10 @@
 --   termius_ssh / termius_sftp / termius_keys
 --                   command-palette quick picks using rex.ui.pick.
 --
--- The vault is decrypted locally by bin/termius_vault.py (localKey comes from
--- Windows Credential Manager; nothing leaves this machine). Vault reads from
--- the server use pythonw.exe so no console window appears. Decrypted results
+-- The vault is decrypted locally: the Rust binary bin/termius-vault(.exe) is
+-- preferred; bin/termius_vault.py + pythonw.exe is the fallback (localKey
+-- comes from Windows Credential Manager; nothing leaves this machine).
+-- Pane commands run termius-rs tui/agent, falling back to the Python scripts. Decrypted results
 -- land in <home>/.cache only while a picker is using them: every picker
 -- purges the cache once its read is in memory, and the browser/agent panes
 -- purge on exit, so no decrypted vault data sits on disk while no Termius
@@ -17,6 +18,8 @@
 --
 -- Config overrides (set in init.lua before require("termius"), or via env):
 --   REX_TERMIUS_HOME    project dir containing bin/ and .venv/
+--   REX_TERMIUS_BIN     termius-rs executable override (default: bin\ or
+--                       rust\target\release\ termius-rs/termius-vault)
 --   REX_TERMIUS_PYTHON  python executable for vault reads (default pythonw)
 
 local M = {}
@@ -32,6 +35,33 @@ local function file_exists(path)
   local f = io.open(path, "rb")
   if f then f:close() return true end
   return false
+end
+
+local function exe_suffix()
+  local os_name = (os.getenv("OS") or "")
+  if os_name:find("Windows") or package.config:sub(1, 1) == "\\" then
+    return ".exe"
+  end
+  return ""
+end
+
+-- Prefer the native binaries over the Python runtime: pane_bin runs
+-- tui/agent in a pane, exec_bin does windowless vault reads. Python is the
+-- fallback when the binaries were never built (install.ps1 builds them).
+local function find_bins(h)
+  local exe = exe_suffix()
+  local override = setting("REX_TERMIUS_BIN")
+  if override and file_exists(override) then
+    local vault = override:gsub("termius%-rs", "termius%-vault")
+    if not file_exists(vault) then vault = override end
+    return override, vault
+  end
+  for _, base in ipairs({ h:gsub("\\", "/") .. "/bin/termius",
+                          h:gsub("\\", "/") .. "/rust/target/release/termius" }) do
+    local pane, vault = base .. "-rs" .. exe, base .. "-vault" .. exe
+    if file_exists(pane) and file_exists(vault) then return pane, vault end
+  end
+  return nil
 end
 
 -- Resolve project home and the interpreters. `pane_python` is a console
@@ -59,7 +89,8 @@ local function locate()
         exec_python = file_exists(venv .. "pythonw.exe")
           and (venv .. "pythonw.exe") or pane_python
       end
-      return h, pane_python, exec_python, script
+      local pane_bin, exec_bin = find_bins(h)
+      return h, pane_python, exec_python, script, pane_bin, exec_bin
     end
   end
   return nil
@@ -75,7 +106,7 @@ end
 -- Run the vault CLI; returns decoded JSON, or nil plus a message.
 -- Results are cached in <home>/.cache/<command>.json for CACHE_SECONDS.
 local function vault(command, refresh)
-  local home, _, exec_python, script = locate()
+  local home, _, exec_python, script, _, exec_bin = locate()
   if not home then
     return nil, "termius_vault.py not found; set REX_TERMIUS_HOME"
   end
@@ -92,7 +123,9 @@ local function vault(command, refresh)
       end
     end
   end
-  local r, err = rex.exec({ exec_python, script, command }, { timeout = 90 })
+  local cmd = exec_bin and { exec_bin, command }
+                       or { exec_python, script, command }
+  local r, err = rex.exec(cmd, { timeout = 90 })
   if not r then return nil, err or "vault script failed to start" end
   if not r.ok then
     local msg = (r.stderr or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -120,9 +153,10 @@ end
 -- panes on exit, so decrypted vault data never outlives the pane that asked
 -- for it. The vault script only unlinks plain *.json files in that dir.
 local function purge_cache()
-  local _, _, exec_python, script = locate()
-  if not exec_python then return end
-  rex.exec({ exec_python, script, "purge-cache" },
+  local _, _, exec_python, script, _, exec_bin = locate()
+  if not (exec_bin or exec_python) then return end
+  rex.exec(exec_bin and { exec_bin, "purge-cache" }
+                    or { exec_python, script, "purge-cache" },
            { timeout = 15, stdout = false, stderr = false })
 end
 
@@ -201,8 +235,8 @@ end
 local exported = {}
 local function export_key(k)
   if exported[k.id] then return exported[k.id] end
-  local _, _, exec_python, script = locate()
-  if not exec_python then return nil, "termius_vault.py not found" end
+  local _, _, exec_python, script, _, exec_bin = locate()
+  if not (exec_bin or exec_python) then return nil, "termius_vault.py not found" end
   local dir = (os.getenv("USERPROFILE") or ".") .. "\\.ssh"
   local path = dir .. "\\termius_" .. slug(k.label or k.id) .. ".pem"
   if file_exists(path) then
@@ -211,7 +245,8 @@ local function export_key(k)
   end
   -- The vault script writes the file and locks ACLs itself (windowless);
   -- nothing here shells out to cmd/icacls, so no console can pop up.
-  local r, err = rex.exec({ exec_python, script, "keyfile", k.id, path },
+  local r, err = rex.exec(exec_bin and { exec_bin, "keyfile", k.id, path }
+                                  or { exec_python, script, "keyfile", k.id, path },
                           { timeout = 90 })
   if not r then return nil, err or "vault script failed to start" end
   if not r.ok then
@@ -253,17 +288,23 @@ local function launch(h, kind, mode, key_path, host_id)
   local dest = user .. h.address
   argv[#argv + 1] = dest
 
-  local home, pane_python, _, _ = locate()
+  local home, pane_python, _, _, pane_bin = locate()
   local agent = home and (home:gsub("\\", "/") .. "/bin/termius_agent.py")
   local command = argv
   local close_on_exit = false
-  if home and agent and file_exists(agent) then
+  local runner
+  if pane_bin then
+    runner = { pane_bin, "agent" }
+  elseif home and agent and file_exists(agent) then
+    runner = { pane_python, agent }
+  end
+  if runner then
     -- Under the agent the pane closes when the agent exits (it holds the
     -- final output on screen until the user presses a key), so completion
     -- may close the block. Without the agent the raw ssh output would
     -- vanish instantly, so keep the pane open.
     close_on_exit = true
-    command = { pane_python, agent }
+    command = runner
     if host_id then
       command[#command + 1] = "--host-id"
       command[#command + 1] = tostring(host_id)
@@ -271,7 +312,8 @@ local function launch(h, kind, mode, key_path, host_id)
     command[#command + 1] = "--"
     for _, a in ipairs(argv) do command[#command + 1] = a end
   else
-    rex.log("warn", "termius: termius_agent.py missing; no keychain injection")
+    rex.log("warn", "termius: no session agent (termius-rs/termius_agent.py);"
+                    .. " no keychain injection")
   end
 
   local layout = rex.layout.block{
@@ -389,13 +431,13 @@ rex.action{
   title = "Termius: Open Browser Pane",
   category = "Termius",
   run = function(ctx, args)
-    local home, pane_python, _, script = locate()
+    local home, pane_python, _, script, pane_bin = locate()
     if not home then
       vault_error("not installed", "termius_vault.py not found; run install.ps1")
       return
     end
     local tui = home:gsub("\\", "/") .. "/bin/termius_tui.py"
-    if not file_exists(tui) then
+    if not pane_bin and not file_exists(tui) then
       vault_error("missing browser", tui .. " not found")
       return
     end
@@ -403,8 +445,11 @@ rex.action{
       flavor = SHELL_FLAVOR,
       label = "Termius",
       options = {
-        command = (REX_TERMIUS_DEMO and { pane_python, tui, "--demo" }
-                                       or { pane_python, tui }),
+        command = pane_bin
+          and ((REX_TERMIUS_DEMO and { pane_bin, "tui", "--demo" }
+                                    or { pane_bin, "tui" }))
+          or ((REX_TERMIUS_DEMO and { pane_python, tui, "--demo" }
+                                  or { pane_python, tui })),
         shell = "none",
         -- The browser exits on Ctrl+C/Esc; let the pane go with it.
         exit = { on_completion = true },

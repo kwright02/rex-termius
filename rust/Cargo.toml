@@ -1,0 +1,41 @@
+[package]
+name = "termius-rs"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "termius_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "termius-rs"
+path = "src/main.rs"
+
+[[bin]]
+name = "termius-vault"
+path = "src/bin/termius_vault_cli.rs"
+
+[dependencies]
+base64 = "0.22"
+chromium-storage-indexeddb = "0.2"
+crossterm = "0.29"
+dirs = "6"
+regex = "1"
+ratatui = "0.30"
+serde_json = { version = "1", features = ["preserve_order"] }
+xsalsa20poly1305 = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+portable-pty = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+portable-pty = "0.9"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

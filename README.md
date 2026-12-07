@@ -39,7 +39,8 @@ out when you resize, and lives in a normal Rex block beside your other panes.
 (default), a split, or a new window. Hosts with a Termius key get it exported
 to `~\.ssh` (read-only ACL) and passed as `ssh -i`.
 
-**The keychain agent.** Launches run under `termius_agent.py`, a pty wrapper
+**The keychain agent.** Launches run under the keychain agent
+(`termius-rs.exe agent`, Python fallback `termius_agent.py`), a pty wrapper
 that watches ssh output and answers `password:` / `passphrase:` prompts
 straight from the vault. It never answers host-key `yes/no` prompts (verify
 fingerprints yourself), caps each prompt category at 3 answers, and never
@@ -64,10 +65,12 @@ cd rex-termius
 .\install.ps1
 ```
 
-`install.ps1` builds `.venv` (pynacl, ccl_chromium_reader, pywinpty), puts
-`termius.lua` in `%APPDATA%\rex`, and adds a guarded block to `init.lua`.
+`install.ps1` builds the Rust binaries (`cargo build --release` — the
+preferred runtime), falls back to a `.venv` (pynacl, ccl_chromium_reader,
+pywinpty) when cargo isn't installed, puts `termius.lua` in `%APPDATA%\rex`,
+and adds a guarded block to `init.lua`.
 Requirements: Windows, Termius desktop logged in at least once, Rex running,
-Python 3 on PATH. Restart Rex, press `Ctrl+Alt+H`.
+Rust (or Python 3) on PATH. Restart Rex, press `Ctrl+Alt+H`.
 
 ## Keybinds
 
@@ -112,12 +115,15 @@ name moves to a status line.
   `localKey` pulled from Credential Manager (`Termius/localKey`). Vendored
   from [`termius_export`](bin/vendor/) (MIT). Anything running as your user
   can already read that credential — this tool adds no new exposure surface.
-- **Windowless everywhere** — the Rex server shells vault reads through
-  `pythonw.exe` with `CREATE_NO_WINDOW` children; no console ever pops.
-- **Agent pty** — pywinpty under the hood: real interactive ssh with vault
-  secrets injected on prompt, final output held until keypress, exit closes
-  the block (`exit.on_completion`).
-- **Cache hygiene** — `termius_vault.py purge-cache` unlinks only plain
+- **Rust first** — the extension prefers `bin\termius-rs.exe` (TUI, agent,
+  vault CLI) and `bin\termius-vault.exe` (windowless vault reads for the Rex
+  server; built as a Windows GUI-subsystem binary so no console ever pops).
+  The Python implementations under `bin/` remain a fully working fallback;
+  set `REX_TERMIUS_BIN` to point at a different binary.
+- **Agent pty** — portable-pty (Rust) / pywinpty (Python fallback): real
+  interactive ssh with vault secrets injected on prompt, final output held
+  until keypress, exit closes the block (`exit.on_completion`).
+- **Cache hygiene** — `vault purge-cache` unlinks only plain
   `*.json` files in the cache dir; called by every pane/picker teardown.
 
 ## Demo mode
@@ -128,7 +134,8 @@ For screenshots, streams and demos:
 REX_TERMIUS_DEMO = true    -- in init.lua, before require("termius")
 ```
 
-(or `bin\termius_tui.py --demo` / env var). Labels/addresses/usernames/groups
+(or `termius-rs.exe tui --demo` / `bin\termius_tui.py --demo` / env var).
+Labels/addresses/usernames/groups
 are masked (`CM-Prod` → `XX-Xxxx`) with a `DEMO` badge, and launches, the
 agent and native pickers are disabled — a demo pane can never connect
 anywhere.
@@ -141,7 +148,8 @@ Set in `init.lua` before `require("termius")` (install.ps1 writes the first):
 
 ```lua
 REX_TERMIUS_HOME   = [[D:\somewhere\rex-termius]]  -- where bin/ + .venv live
-REX_TERMIUS_PYTHON = [[C:\path\to\python.exe]]     -- override the venv
+REX_TERMIUS_BIN    = [[D:\somewhere\rex-termius\bin\termius-rs.exe]]  -- override the Rust binary
+REX_TERMIUS_PYTHON = [[C:\path\to\python.exe]]     -- override the venv (Python fallback)
 REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
 ```
 
@@ -149,6 +157,8 @@ REX_TERMIUS_DEMO   = true                          -- masked screenshot-safe UI
 <summary><b>Vault CLI</b> — use the reader standalone</summary>
 
 ```powershell
+bin\termius-rs.exe hosts                     # Rust binary (preferred)
+bin\termius-rs.exe key "CM"                  # PEM to stdout
 .venv\Scripts\python.exe bin\termius_vault.py stats
 .venv\Scripts\python.exe bin\termius_vault.py hosts
 .venv\Scripts\python.exe bin\termius_vault.py keys
@@ -168,9 +178,12 @@ PEM's ACL read-only for your user and is windowless-safe (runs under
 <summary><b>Layout</b></summary>
 
 ```
-bin/termius_vault.py   vault CLI: hosts | keys | key | keyfile | stats | purge-cache
-bin/termius_tui.py     the grid browser pane (runs inside a Rex block)
-bin/termius_agent.py   pty launcher: vault password injection + pane lifecycle
+bin/termius-rs.exe     Rust: tui | agent | vault CLI (preferred runtime)
+bin/termius-vault.exe  Rust: windowless vault CLI for the Rex server
+rust/                  Rust crate (src/tui, src/agent.rs, src/vault/)
+bin/termius_vault.py   Python fallback: hosts | keys | key | keyfile | stats | purge-cache
+bin/termius_tui.py     Python fallback grid browser pane
+bin/termius_agent.py   Python fallback pty launcher: vault password injection + pane lifecycle
 bin/get-localkey.ps1   fallback localKey reader (Credential UI blocked etc.)
 bin/vendor/            termius_export (MIT) - LevelDB/V8/crypto/keyring code
 rex/termius.lua        the Rex extension (actions + keybinds)

@@ -9,3 +9,6 @@ _drive_*.txt
 _render_test.py
 _drive_test.py
 _drive_child.py
+
+rust/target/
+bin/*.exe
