@@ -1,0 +1,93 @@
+stages: [build]
+
+variables:
+  CARGO_TERM_COLOR: "always"
+
+.build-linux:
+  stage: build
+  image: rust:1-bookworm
+  before_script:
+    - rustup target add "$TARGET"
+  script:
+    - cargo build --release --target "$TARGET" --manifest-path rust/Cargo.toml
+    - mkdir -p dist
+    - cp "rust/target/$TARGET/release/termius-rs" "rust/target/$TARGET/release/termius-vault" dist/
+    - tar -C dist -czf "termius-rs-$TARGET.tar.gz" termius-rs termius-vault
+  artifacts:
+    paths:
+      - termius-rs-*.tar.gz
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+build:linux-x86_64:
+  extends: .build-linux
+  variables:
+    TARGET: x86_64-unknown-linux-gnu
+
+build:linux-aarch64:
+  extends: .build-linux
+  variables:
+    TARGET: aarch64-unknown-linux-gnu
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq gcc-aarch64-linux-gnu
+    - rustup target add "$TARGET"
+    - export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+
+.build-windows:
+  stage: build
+  image: rust:1-bookworm
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq clang lld zip
+    - rustup target add "$TARGET"
+    - cargo install cargo-xwin --locked --quiet
+  script:
+    - cargo xwin build --release --target "$TARGET" --manifest-path rust/Cargo.toml
+    - mkdir -p dist
+    - cp "rust/target/$TARGET/release/termius-rs.exe" "rust/target/$TARGET/release/termius-vault.exe" dist/
+    - cd dist && zip "../termius-rs-$TARGET.zip" termius-rs.exe termius-vault.exe && cd ..
+  artifacts:
+    paths:
+      - termius-rs-*.zip
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+build:windows-x86_64:
+  extends: .build-windows
+  variables:
+    TARGET: x86_64-pc-windows-msvc
+
+build:windows-aarch64:
+  extends: .build-windows
+  variables:
+    TARGET: aarch64-pc-windows-msvc
+
+.build-macos:
+  stage: build
+  tags: [macos]
+  when: manual
+  allow_failure: true
+  script:
+    - cargo build --release --target "$TARGET" --manifest-path rust/Cargo.toml
+    - mkdir -p dist
+    - cp "rust/target/$TARGET/release/termius-rs" "rust/target/$TARGET/release/termius-vault" dist/
+    - tar -C dist -czf "termius-rs-$TARGET.tar.gz" termius-rs termius-vault
+  artifacts:
+    paths:
+      - termius-rs-*.tar.gz
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v/'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+
+build:macos-aarch64:
+  extends: .build-macos
+  variables:
+    TARGET: aarch64-apple-darwin
+
+build:macos-x86_64:
+  extends: .build-macos
+  variables:
+    TARGET: x86_64-apple-darwin
