@@ -2,6 +2,9 @@ stages: [build]
 
 variables:
   CARGO_TERM_COLOR: "always"
+  # same SHA gets branch+tag pipelines on shared runners; fresh clone avoids
+  # concurrent jobs racing on one cached .git (shallow.lock/config lock errors)
+  GIT_STRATEGY: clone
 
 .build-linux:
   stage: build
